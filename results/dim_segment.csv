@@ -1,0 +1,4 @@
+experiment_id,segment_id,segment_name,description
+EXP001,low_value,Low Value,Bottom 33% pre-period daily spend
+EXP001,mid_value,Mid Value,Middle 33% pre-period daily spend
+EXP001,high_value,High Value,Top 34% pre-period daily spend

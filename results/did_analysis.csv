@@ -1,0 +1,2 @@
+experiment_id,method,did_estimate,se,p_value,ci_low,ci_high,parallel_trends_pval,parallel_trends_holds
+EXP001,Difference-in-Differences,148.71827216329186,8.338882240306067,2.5229423243136004e-52,132.3229560236346,165.11358830294913,0.7227366131660493,True

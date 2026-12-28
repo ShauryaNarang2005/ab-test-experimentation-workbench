@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environments
+venv/
+.venv/
+env/
+ENV/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editor
+.vscode/
+.idea/
+*.swp
+
+# Power BI (local desktop artifacts — the .pbix itself is fine to commit if
+# you build one; this ignores Power BI's own temp/lock files)
+~$*.pbix
+*.pbix.lock
+
+# Local environment / secrets
+.env

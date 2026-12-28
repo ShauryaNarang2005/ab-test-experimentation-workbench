@@ -1,0 +1,3 @@
+experiment_id,arm_id,arm_name,is_treatment
+EXP001,0,Control,False
+EXP001,1,Treatment,True

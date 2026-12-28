@@ -1,0 +1,2 @@
+experiment_id,planned_fp_rate,planned_ci_low,planned_ci_high,naive_fp_rate,naive_ci_low,naive_ci_high,inflation_factor
+EXP001,0.053,0.04401045720579706,0.06370338306364304,0.2105,0.19319716849694898,0.22891280187889637,4.21

@@ -1,0 +1,16 @@
+# Core data & stats
+pandas>=2.0
+numpy>=1.24
+scipy>=1.10
+statsmodels>=0.14
+duckdb>=0.9
+
+# Visualization
+matplotlib>=3.7
+seaborn>=0.12
+
+# Dashboard (optional local viewer — see README)
+streamlit>=1.30
+
+# Testing
+pytest>=7.4

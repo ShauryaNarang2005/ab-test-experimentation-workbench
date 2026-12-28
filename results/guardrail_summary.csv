@@ -1,0 +1,2 @@
+experiment_id,latency_mean_control,latency_mean_treatment,latency_delta_ms,latency_delta_pct,p_value,status
+EXP001,299.9452702806334,304.28882049446986,4.3435502138364654,1.4481142542346386,6.036481287583545e-24,NORMAL

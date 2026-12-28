@@ -1,0 +1,173 @@
+// ============================================================================
+// A/B TEST ANALYSIS WORKBENCH -- POWER BI DAX MEASURES REFERENCE
+// ============================================================================
+// Paste these DAX measures into your Power BI Data Model.
+// Statistical calculations (t-tests, CUPED theta, Wilson CIs, Monte Carlo)
+// are pre-computed in Python (run_all.py). DAX handles dynamic aggregations,
+// KPIs, ratios, status indicators, and visual formatting.
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// 1. CORE AGGREGATIONS & SAMPLE SIZES
+// ----------------------------------------------------------------------------
+
+Total Customers = 
+COUNTROWS(fact_experiment)
+
+Control Customers = 
+CALCULATE(
+    COUNTROWS(fact_experiment),
+    dim_arm[is_treatment] = FALSE()
+)
+
+Treatment Customers = 
+CALCULATE(
+    COUNTROWS(fact_experiment),
+    dim_arm[is_treatment] = TRUE()
+)
+
+Control Mean Spend = 
+CALCULATE(
+    AVERAGE(fact_experiment[treatment_spend]),
+    dim_arm[is_treatment] = FALSE()
+)
+
+Treatment Mean Spend = 
+CALCULATE(
+    AVERAGE(fact_experiment[treatment_spend]),
+    dim_arm[is_treatment] = TRUE()
+)
+
+CUPED Control Mean Spend = 
+CALCULATE(
+    AVERAGE(fact_experiment[cuped_spend]),
+    dim_arm[is_treatment] = FALSE()
+)
+
+CUPED Treatment Mean Spend = 
+CALCULATE(
+    AVERAGE(fact_experiment[cuped_spend]),
+    dim_arm[is_treatment] = TRUE()
+)
+
+
+// ----------------------------------------------------------------------------
+// 2. TREATMENT LIFTS & DIFFERENCES
+// ----------------------------------------------------------------------------
+
+Treatment Lift ($) = 
+[Treatment Mean Spend] - [Control Mean Spend]
+
+Treatment Lift (%) = 
+DIVIDE(
+    [Treatment Lift ($)],
+    [Control Mean Spend],
+    0
+) * 100
+
+CUPED Lift ($) = 
+[CUPED Treatment Mean Spend] - [CUPED Control Mean Spend]
+
+CUPED Lift (%) = 
+DIVIDE(
+    [CUPED Lift ($)],
+    [CUPED Control Mean Spend],
+    0
+) * 100
+
+
+// ----------------------------------------------------------------------------
+// 3. SAMPLE EFFICIENCY & POWER MEASURES
+// ----------------------------------------------------------------------------
+
+Original Required N = 
+MAX(power_analysis_summary[original_n_per_arm])
+
+CUPED Required N = 
+MAX(power_analysis_summary[cuped_n_per_arm])
+
+Actual N Per Arm = 
+MIN([Control Customers], [Treatment Customers])
+
+CUPED Effective Sample Size Savings (%) = 
+MAX(cuped_summary[sample_savings_pct])
+
+Power Status Flag = 
+IF(
+    MAX(power_analysis_summary[is_adequately_powered]),
+    "ADEQUATE",
+    "UNDERPOWERED"
+)
+
+Power Status Color = 
+IF(
+    [Power Status Flag] = "ADEQUATE",
+    "#28A745", // Green
+    "#DC3545"  // Red
+)
+
+
+// ----------------------------------------------------------------------------
+// 4. OPERATIONAL GUARDRAIL MEASURES
+// ----------------------------------------------------------------------------
+
+Latency Mean Control = 
+CALCULATE(
+    AVERAGE(fact_guardrails[guardrail_latency_ms]),
+    dim_arm[is_treatment] = FALSE()
+)
+
+Latency Mean Treatment = 
+CALCULATE(
+    AVERAGE(fact_guardrails[guardrail_latency_ms]),
+    dim_arm[is_treatment] = TRUE()
+)
+
+Latency Delta (ms) = 
+[Latency Mean Treatment] - [Latency Mean Control]
+
+Latency Delta (%) = 
+DIVIDE(
+    [Latency Delta (ms)],
+    [Latency Mean Control],
+    0
+) * 100
+
+Guardrail Status = 
+IF(
+    [Latency Delta (%)] > 5.0,
+    "BREACH",
+    IF(
+        [Latency Delta (%)] > 3.0,
+        "WARNING",
+        "NORMAL"
+    )
+)
+
+Guardrail Status Color = 
+SWITCH(
+    [Guardrail Status],
+    "BREACH", "#DC3545",  // Red
+    "WARNING", "#FFC107", // Yellow
+    "#28A745"             // Green
+)
+
+
+// ----------------------------------------------------------------------------
+// 5. PEEKING RISK & SEQUENTIAL MONITORING MEASURES
+// ----------------------------------------------------------------------------
+
+Single Look FP Rate (%) = 
+MAX(peeking_summary[planned_fp_rate]) * 100
+
+Naive Peeking FP Rate (%) = 
+MAX(peeking_summary[naive_fp_rate]) * 100
+
+FP Inflation Factor (x) = 
+MAX(peeking_summary[inflation_factor])
+
+Nominal Alpha Threshold (%) = 
+MAX(dim_experiment[alpha]) * 100
+
+Daily Cumulative FP Rate (%) = 
+AVERAGE(fact_peeking_daily_summary[false_positive_rate]) * 100

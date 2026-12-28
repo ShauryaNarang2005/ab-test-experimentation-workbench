@@ -1,0 +1,2 @@
+experiment_id,total_customers,missing_pre_period_count,cap_pre_period_99th,cap_outcome_99th,cuped_raw_var_reduction_pct,cuped_clean_var_reduction_pct,theta_raw,theta_clean
+EXP001,20000,618,204.07067144206187,233.9031638310855,0.16676276989581185,7.590389318324798,0.08100665100671,0.324283872557699

@@ -1,0 +1,2 @@
+experiment_id,original_n_per_arm,cuped_n_per_arm,actual_n_per_arm,target_power,alpha,mde_pct,is_adequately_powered
+EXP001,15031,13866,17043,0.8,0.05,0.05,True
