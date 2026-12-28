@@ -1,0 +1,2 @@
+experiment_id,method,pre_rmse,post_avg_effect,in_convex_hull,top_donor_weights
+EXP001,Synthetic Control,24.441206031530065,152.02864170661178,True,"Region_6:0.34, Region_10:0.19, Region_8:0.16, Region_4:0.15, Region_7:0.09, Region_3:0.05"

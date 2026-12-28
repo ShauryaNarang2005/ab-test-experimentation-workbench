@@ -1,8 +1,8 @@
-﻿# A/B Test Experimentation Workbench — Verified Results & Audit Notes
+﻿# A/B Test Experimentation Workbench — Verified Results
 
-Summary generated from the local Python (`SciPy` / `Statsmodels`) + DuckDB SQL pipeline (`src/run_all.py`) and cross-checked against the exported CSVs in `results/`.
+Verified summary generated from the local Python (`SciPy` / `Statsmodels`) + DuckDB SQL pipeline (`src/run_all.py`) and cross-checked against `results/`, `src/srm_check.py`, and the 10-test `pytest` suite (`10 passed`, `0` warnings).
 
-*(Based on the open-source `Madhusudhan9191/AB-Test-Analysis-Workbench` codebase, audited and extended with automated Sample Ratio Mismatch checks and corrected reporting.)*
+*(Based on the open-source [`Madhusudhan9191/AB-Test-Analysis-Workbench`](https://github.com/Madhusudhan9191/AB-Test-Analysis-Workbench) codebase, audited, bug-fixed, and extended with automated SRM checks and Synthetic Control diagnostics.)*
 
 ---
 
@@ -42,7 +42,7 @@ Using 30-day pre-period spend (`X`) via `Y_CUPED = Y - theta * (X - X_bar)` with
 
 ## 3. Pre-Registered Subgroup Analysis (Main Experiment, N = 34,000)
 
-Segments defined strictly from pre-period daily revenue before examining outcomes. Multiple comparisons controlled via Bonferroni (`p_bonf = min(p * 3, 1.0)`).
+Segments defined strictly from pre-period daily revenue before examining outcomes. Multiple comparisons controlled via Bonferroni (`p_bonf = min(p * 3, 1.0)`). Both Dashboard Page 4 and `figures/04_subgroup_effects.png` plot Bonferroni-adjusted 98.33% confidence intervals so `low_value` visually crosses zero, matching `significant_bonferroni_0.05 = False`.
 
 | Segment | N Control | N Treatment | Mean C | Mean T | Abs Lift | Rel Lift | Raw 95% CI | Raw p | Bonferroni p | Sig (0.05) |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -50,9 +50,9 @@ Segments defined strictly from pre-period daily revenue before examining outcome
 | `mid_value` | 5,713 | 5,620 | $19.39 | $21.18 | +$1.79 | +9.24% | [$0.65, $2.94] | 0.0021 | **0.0064** | **YES** |
 | `high_value` | 5,584 | 5,749 | $31.56 | $33.41 | +$1.85 | +5.85% | [$0.38, $3.31] | 0.0134 | **0.0403** | **YES** |
 
-*Check:* Weighted averages match the top table exactly (`$20.75` Control, `$22.42` Treatment).
+*Check:* Weighted averages match the top table (`$20.75` Control, `$22.42` Treatment).
 
-*Separate Heterogeneous-Effect Demo (N = 20,000):* Only `high_value` is significant (`$30.76 -> $34.78`, `+$4.02`, `+13.07%`, `p_bonf = 0.0003`); `mid_value` (`-$0.38`, `p_bonf = 1.00`) and `low_value` (`-$0.52`, `p_bonf = 1.00`) show no significant lift.
+*Separate Heterogeneous-Effect Demo (N = 20,000):* Only `high_value` is significant (`$30.76 -> $34.78`, `+$4.02`, `+13.07%`, `p_bonf = 0.0003`); `low_value` (`-$0.52`, `p_bonf = 1.00`) and `mid_value` (`-$0.38`, `p_bonf = 1.00`) show no significant lift.
 
 ---
 
@@ -64,19 +64,28 @@ Segments defined strictly from pre-period daily revenue before examining outcome
 
 ---
 
-## 5. When CUPED Works vs. Fails (Dirty Data & Real Hillstrom RCT)
+## 5. Quasi-Experimental Causal Inference (Regional Rollout Simulation)
+
+- **Difference-in-Differences (full-rank TWFE):** `+$148.72` (SE `8.34`, 95% CI `[132.32, 165.11]`), pre-period parallel trends test `p = 0.7227` (holds).
+- **Synthetic Control (scaled SLSQP with analytic gradient):**
+  - Pre-period RMSE: **$24.44** (in convex hull: `True`)
+  - Post-treatment average effect: **+$152.03**
+  - Active donor weights: `Region_6: 0.345`, `Region_10: 0.193`, `Region_8: 0.164`, `Region_4: 0.151`, `Region_7: 0.094`, `Region_3: 0.053`
+
+---
+
+## 6. When CUPED Works vs. Fails (Dirty Data & Real Hillstrom RCT)
 
 - **Dirty Data Sensitivity:** Uncleaned outliers suppressed CUPED to **0.17%** variance reduction; after Winsorization, CUPED recovered to **7.59%**.
 - **Real Dataset — Kevin Hillstrom MineThatData (64,000 rows; 3-arm SRM PASS, p = 0.9037):**
-  - Slice: `Mens E-Mail` (`21,307`) vs. `No E-Mail` (`21,306`) = `42,613` customers (2-arm SRM `p = 0.9961`; `Womens E-Mail` excluded for a two-arm test).
+  - Slice: `Mens E-Mail` (`21,307`) vs. `No E-Mail` (`21,306`) = `42,613` customers (2-arm SRM `p = 0.9961`; `Womens E-Mail` of `21,387` excluded for a two-arm test).
   - Spend: **$0.65 -> $1.42** (`+$0.77`, **+117.93%**, `p = 1.16e-07`).
   - CUPED variance reduction: **0.04%** raw -> **0.05%** after 99th-percentile Winsorization (`$1,209.48` pre / `$233.30` post). Because most email recipients spend `$0`, historical spend weakly predicts post-email spend—highlighting when CUPED provides minimal value.
 
 ---
 
-## 6. Audit Notes on the Streamlit Dashboard
+## 7. Fixes Implemented During Audit
 
-- **Page 1 & 2 rounding/labels:** `Sample size (per arm): 17,043` refers to Treatment only (Control is `16,957`); `0.0000` rounds `3.76e-06` (naive) and `3.66e-06` (CUPED); Page 1's density plot covers purchasers only while headline means include `$0` non-purchasers.
-- **Page 4 CI mismatch:** The chart titled *"Bonferroni-corrected"* plots the **unadjusted 95% CIs** from the CSV, so `low_value` stays above zero (`[$0.18, $1.92]`) despite failing Bonferroni significance (`p_bonf = 0.0541`).
-- **Page 6 Synthetic Control baseline:** The plotted Synthetic Control line sits ~$200 below the treated region during Days 1–30 (matching the unweighted control average) rather than tracking the pre-period treated trajectory; treat the DiD result (`parallel_trends_pval = 0.7227`) separately from that chart.
-- **Global subtitle:** Pages 1–6 use simulated data, while Page 7 uses the real 64,000-customer Hillstrom campaign.
+1. **Dashboard rendering & formatting (`dashboard/app.py`):** Escaped `$` delimiters on Page 1, replaced `0.0000` p-values with scientific notation, fixed the `17,043 / 16,957` sample-size label, clarified the purchaser-only density plot and real-data Page 7 subtitle, added SRM checks on Pages 1 and 7, filled out Page 3 with raw latency means and a rollout recommendation, switched Page 7 to a clean key/value table (removing the Arrow serialization warning), and replaced deprecated `use_container_width=True` with `width="stretch"`.
+2. **Plot accuracy (`src/run_all.py`):** Added variance labels to Fig 2, replaced unadjusted 95% CIs with Bonferroni-adjusted 98.33% CIs + ordered y-axis (`low_value -> mid_value -> high_value`) on Fig 4, and centered Fig 6's histogram bars over integer days `1–14`.
+3. **Full-rank TWFE & Synthetic Control optimizer (`src/causal_quasi_exp.py`):** Removed collinear main-effect terms absorbed by region/day fixed effects (eliminating both `SingularMatrixWarning` messages) and scaled the Synthetic Control objective with an analytic gradient, bringing pre-period RMSE to `$24.44` (`in_convex_hull: True`).

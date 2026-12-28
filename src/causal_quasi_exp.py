@@ -11,7 +11,6 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from scipy.optimize import minimize
-import statsmodels.api as sm
 import statsmodels.formula.api as smf
 
 FIG_DIR = os.path.join(os.path.dirname(__file__), "..", "figures")
@@ -48,26 +47,34 @@ def simulate_quasi_experiment(n_regions=10, pre_days=30, post_days=14, true_lift
                 "revenue": max(rev, 0.0),
             })
 
-    df = pd.DataFrame(rows)
-    return df
+    return pd.DataFrame(rows)
 
 
 def difference_in_differences(df):
     """
-    Fits Two-Way Fixed Effects (TWFE) DiD regression model:
-    revenue ~ is_treated_group * is_post + C(region_id) + C(day)
-    """
-    model = smf.ols("revenue ~ is_treated_group * is_post + C(region_id) + C(day)", data=df).fit()
-    
-    did_coef = model.params.get("is_treated_group[T.True]:is_post[T.True]", 0.0)
-    did_se = model.bse.get("is_treated_group[T.True]:is_post[T.True]", 0.0)
-    did_pval = model.pvalues.get("is_treated_group[T.True]:is_post[T.True]", 1.0)
-    ci_low, ci_high = model.conf_int().loc["is_treated_group[T.True]:is_post[T.True]"]
+    Fits full-rank Two-Way Fixed Effects (TWFE) DiD regression model:
+    revenue ~ treated_x_post + C(region_id) + C(day)
 
-    # Pre-period parallel trends test (interaction between treatment group & pre-period linear time trend)
+    Region fixed effects absorb the time-invariant group indicator and day
+    fixed effects absorb the region-invariant post indicator, eliminating
+    collinearity while yielding the exact same DiD estimate and inference.
+    """
+    df_model = df.copy()
+    df_model["treated_x_post"] = (
+        df_model["is_treated_group"] & df_model["is_post"]
+    ).astype(int)
+    model = smf.ols("revenue ~ treated_x_post + C(region_id) + C(day)", data=df_model).fit()
+
+    did_coef = model.params.get("treated_x_post", 0.0)
+    did_se = model.bse.get("treated_x_post", 0.0)
+    did_pval = model.pvalues.get("treated_x_post", 1.0)
+    ci_low, ci_high = model.conf_int().loc["treated_x_post"]
+
+    # Pre-period parallel trends test (region FE absorbs group main effect)
     pre_df = df[~df["is_post"]].copy()
-    pre_trend_model = smf.ols("revenue ~ is_treated_group * day + C(region_id)", data=pre_df).fit()
-    parallel_trend_pval = pre_trend_model.pvalues.get("is_treated_group[T.True]:day", 1.0)
+    pre_df["treated_x_day"] = pre_df["is_treated_group"].astype(int) * pre_df["day"]
+    pre_trend_model = smf.ols("revenue ~ treated_x_day + day + C(region_id)", data=pre_df).fit()
+    parallel_trend_pval = pre_trend_model.pvalues.get("treated_x_day", 1.0)
 
     return {
         "did_estimate": did_coef,
@@ -82,41 +89,62 @@ def difference_in_differences(df):
 
 def synthetic_control(df, treated_region="Region_1"):
     """
-    Solves for non-negative donor weights w (sum to 1) matching pre-period trajectory of treated region.
+    Solves for non-negative donor weights w (summing to 1) minimizing scaled
+    pre-period MSE against the treated region's trajectory.
     """
     pre_df = df[~df["is_post"]].pivot(index="day", columns="region_id", values="revenue")
-    post_df = df[df["is_post"]].pivot(index="day", columns="region_id", values="revenue")
-
     y_pre = pre_df[treated_region].values
-    X_pre = pre_df.drop(columns=[treated_region]).values
     donor_names = pre_df.drop(columns=[treated_region]).columns.tolist()
+    X_pre = pre_df[donor_names].values
 
     n_donors = X_pre.shape[1]
+    scale = max(float(np.mean(np.abs(y_pre))), 1.0)
 
     def loss(w):
-        return np.sum((y_pre - X_pre @ w) ** 2)
+        diff = (y_pre - X_pre @ w) / scale
+        return float(np.mean(diff ** 2))
 
-    constraints = ({'type': 'eq', 'fun': lambda w: np.sum(w) - 1.0})
-    bounds = [(0, 1) for _ in range(n_donors)]
+    def jac(w):
+        diff = (X_pre @ w - y_pre) / scale
+        return (2.0 / (len(y_pre) * scale)) * (X_pre.T @ diff)
+
+    constraints = {"type": "eq", "fun": lambda w: np.sum(w) - 1.0}
+    bounds = [(0.0, 1.0) for _ in range(n_donors)]
     w0 = np.ones(n_donors) / n_donors
 
-    res = minimize(loss, w0, method="SLSQP", bounds=bounds, constraints=constraints)
-    w_opt = res.x
+    res = minimize(
+        loss,
+        w0,
+        jac=jac,
+        method="SLSQP",
+        bounds=bounds,
+        constraints=constraints,
+        options={"ftol": 1e-12, "maxiter": 1000},
+    )
+    w_opt = np.clip(res.x, 0.0, 1.0)
+    w_opt = w_opt / np.sum(w_opt)
 
-    # Synthetic control trajectories
     all_pivot = df.pivot(index="day", columns="region_id", values="revenue")
-    synthetic_pre = X_pre @ w_opt
-    synthetic_post = post_df[donor_names].values @ w_opt
     synthetic_full = all_pivot[donor_names].values @ w_opt
-
     actual_full = all_pivot[treated_region].values
     effect_full = actual_full - synthetic_full
+
+    pre_len = len(y_pre)
+    pre_rmse = float(np.sqrt(np.mean((actual_full[:pre_len] - synthetic_full[:pre_len]) ** 2)))
+    post_avg_effect = float(np.mean(effect_full[pre_len:]))
+
+    donor_means = X_pre.mean(axis=0)
+    in_convex_hull = bool(donor_means.min() <= y_pre.mean() <= donor_means.max())
 
     return {
         "donor_weights": dict(zip(donor_names, w_opt)),
         "actual_full": actual_full,
         "synthetic_full": synthetic_full,
         "effect_full": effect_full,
+        "pre_rmse": pre_rmse,
+        "post_avg_effect": post_avg_effect,
+        "in_convex_hull": in_convex_hull,
+        "optimizer_success": bool(res.success),
     }
 
 
@@ -124,6 +152,12 @@ def run_quasi_exp_pipeline():
     df = simulate_quasi_experiment(n_regions=10, pre_days=30, post_days=14, true_lift=0.12, seed=42)
     did_results = difference_in_differences(df)
     synth_results = synthetic_control(df, treated_region="Region_1")
+
+    p_str = (
+        f"{did_results['p_value']:.2e}"
+        if did_results["p_value"] < 0.0001
+        else f"{did_results['p_value']:.4f}"
+    )
 
     # Plot 07: DiD Parallel Trends
     fig, ax = plt.subplots(figsize=(8, 4.5))
@@ -133,7 +167,7 @@ def run_quasi_exp_pipeline():
     ax.plot(treated_trend.index, treated_trend.values, label="Treated Region (Region 1)", color="#c53030", linewidth=2)
     ax.plot(control_trend.index, control_trend.values, label="Control Regions (Average)", color="#2b6cb0", linewidth=2, linestyle="--")
     ax.axvline(30, color="gray", linestyle=":", label="Treatment Launch (Day 30)")
-    ax.set_title(f"Difference-in-Differences: Pre/Post Regional Trends (DiD Est: +${did_results['did_estimate']:.1f}, p={did_results['p_value']:.4f})")
+    ax.set_title(f"Difference-in-Differences: Pre/Post Regional Trends (DiD Est: +${did_results['did_estimate']:.1f}, p={p_str})")
     ax.set_xlabel("Day")
     ax.set_ylabel("Daily Revenue ($)")
     ax.legend()
@@ -147,7 +181,10 @@ def run_quasi_exp_pipeline():
     ax.plot(days, synth_results["actual_full"], label="Actual Treated Region", color="#c53030", linewidth=2)
     ax.plot(days, synth_results["synthetic_full"], label="Synthetic Control Region", color="#2b6cb0", linewidth=2, linestyle="--")
     ax.axvline(30, color="gray", linestyle=":", label="Treatment Launch (Day 30)")
-    ax.set_title("Synthetic Control Method: Treated vs Synthetic Trajectory")
+    ax.set_title(
+        f"Synthetic Control: Treated vs. Synthetic "
+        f"(Pre-RMSE=${synth_results['pre_rmse']:.1f}, Post Avg={synth_results['post_avg_effect']:+.1f})"
+    )
     ax.set_xlabel("Day")
     ax.set_ylabel("Daily Revenue ($)")
     ax.legend()
@@ -167,7 +204,28 @@ def run_quasi_exp_pipeline():
         "parallel_trends_holds": did_results["parallel_trends_holds"],
     }])
     did_df.to_csv(os.path.join(RESULTS_DIR, "did_analysis.csv"), index=False)
+
+    active_weights = {
+        k: round(float(v), 3)
+        for k, v in sorted(synth_results["donor_weights"].items(), key=lambda x: -x[1])
+        if v >= 0.01
+    }
+    synth_df = pd.DataFrame([{
+        "experiment_id": "EXP001",
+        "method": "Synthetic Control",
+        "pre_rmse": synth_results["pre_rmse"],
+        "post_avg_effect": synth_results["post_avg_effect"],
+        "in_convex_hull": synth_results["in_convex_hull"],
+        "top_donor_weights": ", ".join(f"{k}:{v:.2f}" for k, v in active_weights.items()),
+    }])
+    synth_df.to_csv(os.path.join(RESULTS_DIR, "synth_control_summary.csv"), index=False)
+
     print("Quasi-experimental pipeline completed successfully.")
+    print(
+        f"  Synthetic Control pre-RMSE: ${synth_results['pre_rmse']:.2f} | "
+        f"post avg effect: ${synth_results['post_avg_effect']:+.2f} | "
+        f"in_convex_hull: {synth_results['in_convex_hull']} | weights: {active_weights}"
+    )
     return did_results, synth_results
 
 

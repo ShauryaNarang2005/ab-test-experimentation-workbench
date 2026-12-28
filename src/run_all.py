@@ -308,9 +308,12 @@ plt.close()
 
 # Fig 2: CUPED variance reduction (before/after)
 fig, ax = plt.subplots(figsize=(6, 4.5))
-ax.bar(["Raw outcome", "CUPED-adjusted"],
-       [cuped_stats["variance_before"], cuped_stats["variance_after"]],
-       color=["#888888", "#2b6cb0"])
+vars_vals = [cuped_stats["variance_before"], cuped_stats["variance_after"]]
+bars = ax.bar(["Raw outcome", "CUPED-adjusted"], vars_vals, color=["#888888", "#2b6cb0"])
+for bar, val in zip(bars, vars_vals):
+    ax.text(bar.get_x() + bar.get_width() / 2, val * 1.015, f"{val:,.1f}",
+            ha="center", va="bottom", fontsize=9, fontweight="bold")
+ax.set_ylim(0, max(vars_vals) * 1.15)
 ax.set_ylabel("Variance")
 ax.set_title(f"CUPED variance reduction: {cuped_stats['variance_reduction_pct']:.1f}%")
 plt.tight_layout()
@@ -332,17 +335,34 @@ plt.tight_layout()
 plt.savefig(f"{FIG_DIR}/03_ci_comparison.png", dpi=150)
 plt.close()
 
-# Fig 4: subgroup effects (pre-registered)
-fig, ax = plt.subplots(figsize=(7, 4.5))
-seg_order = subgroup_df["segment"].tolist()
+# Fig 4: subgroup effects (pre-registered, Bonferroni-adjusted CIs)
+from scipy.stats import norm
+fig, ax = plt.subplots(figsize=(7.5, 4.5))
+plot_df = subgroup_df.copy()
+m_segs = len(plot_df)
+z_bonf = norm.ppf(1 - 0.05 / (2 * m_segs))
+se_sub = (plot_df["ci_high"] - plot_df["ci_low"]) / (2 * 1.96)
+plot_df["bonf_half"] = z_bonf * se_sub
+plot_df["segment"] = pd.Categorical(
+    plot_df["segment"], ["low_value", "mid_value", "high_value"], ordered=True
+)
+plot_df = plot_df.sort_values("segment")
+seg_order = plot_df["segment"].astype(str).tolist()
 ax.errorbar(
-    subgroup_df["abs_diff"], seg_order,
-    xerr=[subgroup_df["abs_diff"] - subgroup_df["ci_low"], subgroup_df["ci_high"] - subgroup_df["abs_diff"]],
+    plot_df["abs_diff"], seg_order,
+    xerr=plot_df["bonf_half"],
     fmt="o", capsize=6, color="#2b6cb0",
 )
+for _, r in plot_df.iterrows():
+    tag = "sig" if r["significant_bonferroni_0.05"] else "NS"
+    ax.text(
+        r["abs_diff"], str(r["segment"]),
+        f"  +${r['abs_diff']:.2f} (p_bonf={r['p_value_bonferroni']:.3f}, {tag})",
+        va="bottom", ha="center", fontsize=8,
+    )
 ax.axvline(0, color="gray", linestyle="--", linewidth=1)
-ax.set_xlabel("Estimated treatment effect on revenue ($, 95% CI)")
-ax.set_title("Pre-registered subgroup effects (Bonferroni-corrected)")
+ax.set_xlabel(f"Estimated treatment effect on revenue ($, Bonferroni {100 * (1 - 0.05 / m_segs):.2f}% CI)")
+ax.set_title("Pre-registered subgroup effects (Bonferroni-adjusted CIs)")
 plt.tight_layout()
 plt.savefig(f"{FIG_DIR}/04_subgroup_effects.png", dpi=150)
 plt.close()
@@ -373,7 +393,8 @@ first_sig_day = np.array([
     (np.argmax(row < 0.05) + 1) if (row < 0.05).any() else np.nan
     for row in raw_p
 ])
-sns.histplot(first_sig_day[~np.isnan(first_sig_day)], bins=range(1, 16), ax=ax, color="#c53030")
+sns.histplot(first_sig_day[~np.isnan(first_sig_day)], bins=np.arange(0.5, 15.5, 1), ax=ax, color="#c53030")
+ax.set_xticks(range(1, 15))
 ax.set_xlabel("Day a false positive first appeared (null effect)")
 ax.set_ylabel("Number of simulated trials")
 ax.set_title("When naive peeking gets fooled")
